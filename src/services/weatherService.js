@@ -1,6 +1,7 @@
 const OWM_BASE = 'https://api.openweathermap.org/data/2.5';
 const METEO_BASE = 'https://api.open-meteo.com/v1/forecast';
 const ICON_BASE = 'https://openweathermap.org/img/wn';
+const API_KEY = import.meta.env.VITE_WEATHER_API_KEY || 'f4541e72bdbcccf53f207349e6f8f1e8';
 
 const WEATHER_CODES = {
   0: ['Clear sky', '01'], 1: ['Mainly clear', '02'], 2: ['Partly cloudy', '03'], 3: ['Overcast', '04'],
@@ -34,13 +35,52 @@ async function getJson(url, signal) {
   if (!response.ok) {
     const code = data?.cod || data?.error?.code;
     const message = Number(code) === 401 || code === 2006 || code === 2007
-      ? 'The weather API key was rejected. Check VITE_WEATHER_API_KEY in .env.local.'
+      ? 'The weather API key was rejected. Check VITE_WEATHER_API_KEY in .env.'
       : Number(code) === 404 || code === 1006
         ? 'We could not find that place. Try a city name, postal code, or region.'
         : data?.message || data?.error?.message || 'Weather data is temporarily unavailable. Please try again.';
     throw new Error(message);
   }
   return data;
+}
+
+function normalizeLocation(place) {
+  return {
+    name: place.name,
+    state: place.state || '',
+    country: place.country || '',
+    lat: place.lat,
+    lon: place.lon,
+    localNames: place.local_names || {},
+  };
+}
+
+export async function searchLocations(query, signal) {
+  const value = String(query || '').trim();
+  if (value.length < 2) return [];
+
+  if (getProvider() === 'weatherapi') {
+    const params = new URLSearchParams({ key: API_KEY, q: value });
+    const results = await getJson(`https://api.weatherapi.com/v1/search.json?${params}`, signal);
+    return results.map((place) => normalizeLocation({ name: place.name, state: place.region, country: place.country, lat: place.lat, lon: place.lon }));
+  }
+
+  const params = new URLSearchParams({ q: value, limit: '5', appid: API_KEY });
+  const results = await getJson(`https://api.openweathermap.org/geo/1.0/direct?${params}`, signal);
+  return results.map(normalizeLocation);
+}
+
+export async function reverseGeocode(lat, lon, signal) {
+  if (getProvider() === 'weatherapi') {
+    const results = await searchLocations(`${lat},${lon}`, signal);
+    return results[0] || { name: `${lat.toFixed(2)}, ${lon.toFixed(2)}`, lat, lon, country: '', state: '' };
+  }
+
+  const params = new URLSearchParams({ lat: String(lat), lon: String(lon), limit: '1', appid: API_KEY });
+  const results = await getJson(`https://api.openweathermap.org/geo/1.0/reverse?${params}`, signal);
+  return results[0]
+    ? normalizeLocation(results[0])
+    : { name: `${lat.toFixed(2)}, ${lon.toFixed(2)}`, lat, lon, country: '', state: '' };
 }
 
 function windDirection(degrees = 0) {
@@ -268,17 +308,14 @@ function normalizeWeatherApi(data) {
 }
 
 export async function fetchWeather(query, signal) {
-  const apiKey = import.meta.env.VITE_WEATHER_API_KEY?.trim();
-  if (!apiKey) throw new Error('Weather API is not configured. Add VITE_WEATHER_API_KEY to .env, then restart the app.');
-
   if (getProvider() === 'weatherapi') {
     const locationQuery = typeof query === 'string' ? query : `${query.lat},${query.lon}`;
-    const params = new URLSearchParams({ key: apiKey, q: locationQuery, days: '7', aqi: 'no', alerts: 'no' });
+    const params = new URLSearchParams({ key: API_KEY, q: locationQuery, days: '7', aqi: 'no', alerts: 'no' });
     const data = await getJson(`https://api.weatherapi.com/v1/forecast.json?${params}`, signal);
     return normalizeWeatherApi(data);
   }
 
-  return fetchOpenWeatherMap(query, signal, apiKey);
+  return fetchOpenWeatherMap(query, signal, API_KEY);
 }
 
 export function formatTemperature(value, unit) {

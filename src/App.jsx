@@ -7,7 +7,7 @@ import WeeklyForecast from './components/WeeklyForecast.jsx';
 import SunCycleCard from './components/SunCycleCard.jsx';
 import LoadingSkeleton from './components/LoadingSkeleton.jsx';
 import ErrorBanner from './components/ErrorBanner.jsx';
-import { fetchWeather } from './services/weatherService.js';
+import { fetchWeather, reverseGeocode } from './services/weatherService.js';
 
 const DEFAULT_CITY = 'Tashkent';
 
@@ -24,8 +24,8 @@ export default function App() {
   const controller = useRef(null);
 
   async function searchCity(value) {
-    const query = String(value || '').trim();
-    if (!query) {
+    const query = typeof value === 'string' ? value.trim() : value;
+    if (!query || (typeof query === 'object' && (!Number.isFinite(query.lat) || !Number.isFinite(query.lon)))) {
       setNotice('Enter a city name to search.');
       setError('');
       return;
@@ -65,7 +65,15 @@ export default function App() {
     }
     setLocationLoading(true);
     navigator.geolocation.getCurrentPosition(
-      ({ coords }) => searchCity(`${coords.latitude},${coords.longitude}`),
+      async ({ coords }) => {
+        try {
+          const place = await reverseGeocode(coords.latitude, coords.longitude);
+          searchCity(place);
+        } catch (locationError) {
+          setLocationLoading(false);
+          setError(locationError.message || 'We could not find your location. Search for a city instead.');
+        }
+      },
       () => {
         setLocationLoading(false);
         setError('We could not access your location. Check browser permissions or search for a city.');
@@ -82,7 +90,7 @@ export default function App() {
   return (
     <div className="app-shell" id="top">
       <div className="page-wrap">
-        <Header city={city} loading={loading} unit={unit} searchRevision={searchRevision} onUnitChange={setUnit} onSearch={searchCity} onLocate={useMyLocation} onReset={resetToDefault} locationLoading={locationLoading} />
+        <Header city={city} loading={loading} unit={unit} searchRevision={searchRevision} onUnitChange={setUnit} onSearch={searchCity} onSelectLocation={searchCity} onLocate={useMyLocation} onReset={resetToDefault} locationLoading={locationLoading} />
         <main>
           <ErrorBanner message={error} notice={notice} onRetry={() => searchCity(city)} onReset={resetToDefault} />
           {loading && !weather ? <LoadingSkeleton /> : (
